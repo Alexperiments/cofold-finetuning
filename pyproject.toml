@@ -1,0 +1,46 @@
+[project]
+name = "cofold-finetuning"
+version = "0.1.0"
+description = "A hands-on RoseTTAFold3 fine-tuning and evaluation project on human CA2"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = []
+
+[dependency-groups]
+lint = ["ruff==0.17.7"]
+eval = [
+    "gemmi==0.7.4",
+    "numpy==2.4.1",
+    "posebusters==0.6.0",
+    "rdkit==2025.9.3",
+]
+rf3 = [
+    "atomworks==3.0.4; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-ops-cu12==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-ops-torch-cu12==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-torch==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "lightning==2.6.6; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "numpy==2.5.5; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "omegaconf==2.3.1; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "rc-foundry[rf3]==1.0.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "rdkit==2026.9.3; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "torch==2.15.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.uv]
+package = false
+default-groups = ["eval"]
+conflicts = [[{ group = "eval" }, { group = "rf3" }]]
+# Keep the remaining RF3 transitive pins from the recorded training environment.
+constraint-dependencies = [
+    "filelock==4.4.1",
+    "idna==3.21",
+    "nvidia-ml-py==13.615.71",
+    "protobuf==7.36.2",
+]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["ANN", "E4", "E7", "E9", "F", "I", "UP"]

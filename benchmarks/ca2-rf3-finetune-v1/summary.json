@@ -1,0 +1,48 @@
+{
+  "validation": {
+    "frozen": {
+      "cases": 8,
+      "top_ligand_median_angstrom": 1.325391,
+      "top_ca2_ca_median_angstrom": 0.17609350000000001,
+      "top_within_2a": 5,
+      "top_posebusters_valid": 4,
+      "top_within_2a_and_valid": 3,
+      "any_within_2a_and_valid": 5
+    },
+    "tuned": {
+      "cases": 8,
+      "top_ligand_median_angstrom": 1.7145759999999999,
+      "top_ca2_ca_median_angstrom": 0.1935985,
+      "top_within_2a": 4,
+      "top_posebusters_valid": 5,
+      "top_within_2a_and_valid": 3,
+      "any_within_2a_and_valid": 6
+    }
+  },
+  "test": {
+    "frozen": {
+      "cases": 4,
+      "top_ligand_median_angstrom": 1.9207095,
+      "top_ca2_ca_median_angstrom": 0.22988399999999998,
+      "top_within_2a": 2,
+      "top_posebusters_valid": 3,
+      "top_within_2a_and_valid": 2,
+      "any_within_2a_and_valid": 4
+    },
+    "tuned": {
+      "cases": 4,
+      "top_ligand_median_angstrom": 3.7765815000000003,
+      "top_ca2_ca_median_angstrom": 0.23839500000000002,
+      "top_within_2a": 1,
+      "top_posebusters_valid": 3,
+      "top_within_2a_and_valid": 1,
+      "any_within_2a_and_valid": 2
+    }
+  },
+  "training": {
+    "steps": 30,
+    "median_step_seconds": 11.068273112061433,
+    "sum_step_seconds": 351.9683265159838,
+    "peak_gpu_mib": 11974
+  }
+}

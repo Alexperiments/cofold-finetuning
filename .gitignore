@@ -1,0 +1,10 @@
+.local-archive/
+.venv*/
+.cache/
+data/
+runs/
+checkpoints/
+__pycache__/
+.DS_Store
+*.pt
+*.ckpt
