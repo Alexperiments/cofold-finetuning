@@ -68,3 +68,23 @@ class Manifest(TypedDict):
 
 def load_manifest(path: Path) -> Manifest:
     return cast(Manifest, json.loads(path.read_text()))
+
+
+def benchmark_cases(
+    manifest: Manifest, split: BenchmarkSplit | None = None
+) -> list[BenchmarkCase]:
+    cases: list[BenchmarkCase] = []
+    for case in manifest["cases"]:
+        if case["split"] == "validation_relative":
+            continue
+        if split is None or case["split"] == split:
+            cases.append(case)
+    return cases
+
+
+def reference_path(case: CrystalCase, directory: Path) -> Path:
+    return directory / f"{case['pdb_id']}.cif.gz"
+
+
+def msa_path(case: BenchmarkCase, manifest_dir: Path) -> Path:
+    return (manifest_dir / case["msa"]).resolve()

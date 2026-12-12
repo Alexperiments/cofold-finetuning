@@ -15,16 +15,16 @@ eval = [
     "rdkit==2025.9.3",
 ]
 rf3 = [
-    "atomworks==3.0.4; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "cuequivariance-ops-cu12==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "cuequivariance-ops-torch-cu12==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "cuequivariance-torch==0.14.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "lightning==2.6.6; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "numpy==2.5.5; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "omegaconf==2.3.1; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "rc-foundry[rf3]==1.0.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "rdkit==2026.9.3; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "torch==2.15.0; python_version == '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "atomworks==3.0.4; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-ops-cu12==0.14.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-ops-torch-cu12==0.14.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "cuequivariance-torch==0.14.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "lightning==2.6.6; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "numpy==2.5.5; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "omegaconf==2.3.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "rc-foundry[rf3]==1.0.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "rdkit==2026.9.3; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "torch==2.15.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 [tool.uv]
@@ -38,6 +38,9 @@ constraint-dependencies = [
     "nvidia-ml-py==13.615.71",
     "protobuf==7.36.2",
 ]
+
+[tool.uv.dependency-groups]
+rf3 = { requires-python = ">=3.12,<3.13" }
 
 [tool.ruff]
 target-version = "py311"

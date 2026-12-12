@@ -8,7 +8,13 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
-from ca2_manifest import BenchmarkSplit, load_manifest
+from ca2_manifest import (
+    BenchmarkCase,
+    BenchmarkSplit,
+    benchmark_cases,
+    load_manifest,
+    msa_path,
+)
 
 
 class PredictionArgs(argparse.Namespace):
@@ -42,40 +48,36 @@ class PredictionInput(TypedDict):
     components: list[ProteinInput | LigandInput | CofactorInput]
 
 
-def main(args: PredictionArgs) -> None:
-    manifest = load_manifest(args.manifest)
-    cases = [
-        case
-        for case in manifest["cases"]
-        if case["split"] != "validation_relative" and case["split"] == args.split
+def prediction_input(case: BenchmarkCase, manifest_dir: Path) -> PredictionInput:
+    components: list[ProteinInput | LigandInput | CofactorInput] = [
+        {
+            "seq": case["sequence"],
+            "chain_id": "A",
+            "msa_path": str(msa_path(case, manifest_dir)),
+        },
+        {"smiles": case["smiles"], "chain_id": "B"},
     ]
-    if args.limit is not None:
-        cases = cases[: args.limit]
+    for cofactor in case["cofactors"]:
+        components.append(
+            {"ccd_code": cofactor["ccd_code"], "chain_id": cofactor["chain_id"]}
+        )
+    return {"name": case["case_id"], "components": components}
+
+
+def main(args: PredictionArgs) -> None:
+    cases = benchmark_cases(load_manifest(args.manifest), args.split)[: args.limit]
     if not cases:
         raise ValueError(f"No cases in split {args.split}")
     args.output.mkdir(parents=True, exist_ok=True)
-    inputs: list[PredictionInput] = []
-    for case in cases:
-        components: list[ProteinInput | LigandInput | CofactorInput] = [
-            {
-                "seq": case["sequence"],
-                "chain_id": "A",
-                "msa_path": str((args.manifest.parent / case["msa"]).resolve()),
-            },
-            {"smiles": case["smiles"], "chain_id": "B"},
-        ]
-        for cofactor in case["cofactors"]:
-            components.append(
-                {"ccd_code": cofactor["ccd_code"], "chain_id": cofactor["chain_id"]}
-            )
-        inputs.append({"name": case["case_id"], "components": components})
+    inputs = [prediction_input(case, args.manifest.parent) for case in cases]
     input_path = args.output.resolve() / "inputs.json"
     input_path.write_text(json.dumps(inputs, indent=2) + "\n")
+
     command = [
         str(args.rf3),
         "fold",
         f"inputs={input_path}",
-        f"out_dir={args.output.resolve()}",
+        f"out_dir={input_path.parent}",
         f"ckpt_path={args.checkpoint.resolve()}",
         "seed=101",
         "n_recycles=10",

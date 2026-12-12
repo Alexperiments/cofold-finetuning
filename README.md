@@ -12,69 +12,47 @@ A usable pose has symmetry-corrected ligand RMSD of at most 2 Å after Cα align
 
 ## Set up the GPU environment
 
-The training run used Linux x86-64, Python 3.12, an RTX A6000, and a CUDA-capable NVIDIA driver. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the commands from the repository root. The lockfile was generated with uv 0.13.14. It provides a Linux x86-64 RF3 group for Python 3.12 and a separate CPU scoring group. The two A3M alignments are included.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the repository root with GNU Make. The lockfile was generated with uv 0.13.14. The GPU workflow uses Linux x86-64, Python 3.12, and an NVIDIA GPU with a CUDA-capable driver. The original run used an RTX A6000.
 
-```bash
-export UV_PROJECT_ENVIRONMENT=.venv-rf3
-uv sync --locked --python 3.12 --only-group rf3
-
-benchmark=benchmarks/ca2-rf3-finetune-v1
-dataset=data/ca2
-mkdir -p checkpoints
-base=checkpoints/rf3_foundry_01_24_latest_remapped.ckpt
-curl --fail --location --output "$base" \
-  https://files.ipd.uw.edu/pub/rf3/rf3_foundry_01_24_latest_remapped.ckpt
-awk 'NR == 1' "$benchmark/checkpoints.sha256" | (cd checkpoints && sha256sum --check)
-uv run --locked --only-group rf3 python scripts/fetch_ca2.py "$benchmark/manifest.json" "$dataset"
+```sh
+make setup-gpu
 ```
 
-The downloader checks each crystal against the manifest SHA-256. If an archive entry changes, reuse the exact frozen file from the original dataset backup. The pretrained checkpoint and its source are distributed under Foundry's BSD-3-Clause license. [Foundry license](https://github.com/RosettaCommons/foundry/blob/production/LICENSE.md)
+Setup creates `.venv-rf3` and fetches the pretrained checkpoint into `checkpoints/` and the CA2 files into `data/ca2/`. It verifies the checkpoint and crystal checksums. If an archive entry changes, reuse the exact frozen file from the original dataset backup. The two A3M alignments are included.
+
+The pretrained checkpoint and its source are distributed under Foundry's BSD-3-Clause license. [Foundry license](https://github.com/RosettaCommons/foundry/blob/production/LICENSE.md)
 
 ## Fine-tune and predict
 
 The manifest specifies two passes through the 15 training complexes at `1e-5`. The trainer updates the trunk, diffusion network, and distogram head while keeping the confidence head frozen. The saved structure update is loaded on top of the original checkpoint at inference.
 
-```bash
-export OMP_NUM_THREADS=2
-update=checkpoints/structure.pt
-uv run --locked --only-group rf3 python scripts/train_rf3.py "$benchmark/manifest.json" "$dataset/references" "$base" "$update"
-
-for split in validation test; do
-  uv run --locked --only-group rf3 python scripts/predict_rf3.py "$benchmark/manifest.json" rf3 "$base" \
-    "runs/frozen-$split" --split "$split"
-  uv run --locked --only-group rf3 python scripts/predict_rf3.py "$benchmark/manifest.json" rf3 "$base" \
-    "runs/tuned-$split" --split "$split" --structure-update "$update"
-done
+```sh
+make train
+make predict
 ```
 
-The original structure update is on the project RunPod network volume at `/workspace/cofold-finetuning/runs/ca2-rf3-finetune-v1/structure.pt`. If you have access to that volume, you can reuse it instead of training again. Its SHA-256 is recorded alongside the base checkpoint hash. [Checkpoint checksums](benchmarks/ca2-rf3-finetune-v1/checkpoints.sha256)
+`make train` writes `checkpoints/structure.pt`. `make predict` uses that update for the tuned arm and writes the frozen and tuned results for both splits under `runs/`.
+
+The original structure update is on the project RunPod network volume at `/workspace/cofold-finetuning/runs/ca2-rf3-finetune-v1/structure.pt`. If you have access to that volume, you can skip training and pass its path to `make predict UPDATE=/path/to/structure.pt`. Its SHA-256 is recorded alongside the base checkpoint hash. [Checkpoint checksums](benchmarks/ca2-rf3-finetune-v1/checkpoints.sha256)
 
 ## Score the predictions
 
-Scoring runs on CPU. The four prediction directories can be copied to a local machine before this step.
+Scoring runs on CPU. If you’re scoring on another machine, copy the four prediction directories into `runs/` there.
 
-```bash
-export UV_PROJECT_ENVIRONMENT=.venv-eval
-uv sync --locked --python 3.11
-
-benchmark=benchmarks/ca2-rf3-finetune-v1
-dataset=data/ca2
-for split in validation test; do
-  for arm in frozen tuned; do
-    run="runs/$arm-$split"
-    uv run --locked python scripts/score_ca2.py "$benchmark/manifest.json" "$dataset/references" "$dataset/ccd" \
-      "$run" --split "$split" --predictions "$run"
-  done
-done
+```sh
+make setup-cpu
+make score
 ```
 
-The scorer writes crystal controls, top-ranked scores, and scores for all three samples. Downloaded data, checkpoints, and raw run outputs stay outside version control.
+`make setup-cpu` creates `.venv-eval` with Python 3.11 and fetches the CA2 data. `make score` writes crystal controls, top-ranked scores, and scores for all three samples into each prediction directory. Downloaded data, checkpoints, and raw run outputs stay outside version control. Run `make` to list the benchmark targets.
 
 ## Lint and format
 
-```bash
+Ruff is configured in `pyproject.toml`. Run the checks with uv.
+
+```sh
 uv run --locked --only-group lint ruff check
 uv run --locked --only-group lint ruff format --check
 ```
 
-Run `ruff format` without `--check` to apply formatting.
+Omit `--check` from the last command to apply formatting.

@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import time
+from collections.abc import Callable
 from importlib.resources import files
+from itertools import cycle
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -16,14 +17,23 @@ import torch
 from atomworks.io import parse
 from atomworks.io.config import ParseConfig
 from atomworks.io.transforms.atom_array import add_iid_annotations
-from ca2_manifest import BenchmarkCase, load_manifest
+from ca2_manifest import (
+    BenchmarkCase,
+    TrainingProtocol,
+    benchmark_cases,
+    load_manifest,
+    msa_path,
+    reference_path,
+)
 from lightning.fabric.utilities.apply_func import move_data_to_device
 from omegaconf import DictConfig, OmegaConf
 from rf3._core.metrics.losses import Loss
 from rf3.data.pipelines import build_af3_transform_pipeline
 from rf3.inference_engines.rf3 import RF3InferenceEngine
-from rf3.model.RF3 import RF3, RF3WithConfidence
+from rf3.model.RF3 import RF3
 from rf3.trainers.rf3 import RF3Trainer
+from rf3_structure_update import unwrap_model
+from script_io import atomic_output_path, verify_sha256
 
 if TYPE_CHECKING:
     from biotite.structure import AtomArray
@@ -45,12 +55,18 @@ class TrainingInput(TypedDict):
     example_id: str
 
 
+class TrainingExample(TypedDict):
+    ground_truth: dict[str, torch.Tensor]
+
+
+TrainingPipeline = Callable[[TrainingInput], TrainingExample]
+
+
 def training_input(
     case: BenchmarkCase, manifest_dir: Path, structures: Path
 ) -> TrainingInput:
-    crystal = structures / f"{case['pdb_id']}.cif.gz"
-    if hashlib.sha256(crystal.read_bytes()).hexdigest() != case["reference_sha256"]:
-        raise ValueError(f"{crystal} differs from the frozen reference")
+    crystal = reference_path(case, structures)
+    verify_sha256(crystal, case["reference_sha256"])
     parsed = parse(
         crystal,
         config=ParseConfig.from_preset(
@@ -75,9 +91,7 @@ def training_input(
     chain_info: dict[str, dict[str, object]] = {
         chain: dict(parsed["chain_info"][chain]) for chain in required
     }
-    chain_info[case["protein_chain"]]["msa_path"] = str(
-        (manifest_dir / case["msa"]).resolve()
-    )
+    chain_info[case["protein_chain"]]["msa_path"] = str(msa_path(case, manifest_dir))
     return {
         "atom_array": array,
         "chain_info": chain_info,
@@ -85,21 +99,8 @@ def training_input(
     }
 
 
-def main(args: TrainingArgs) -> None:
-    manifest = load_manifest(args.manifest)
-    cases = [case for case in manifest["cases"] if case["split"] == "train"]
-    if not cases:
-        raise ValueError("No frozen training structures are available")
-    missing = [
-        case["pdb_id"]
-        for case in cases
-        if not (args.structures / f"{case['pdb_id']}.cif.gz").is_file()
-    ]
-    if missing:
-        raise FileNotFoundError(
-            f"Missing frozen training structures: {', '.join(missing)}"
-        )
-    pipeline = build_af3_transform_pipeline(
+def build_training_pipeline() -> TrainingPipeline:
+    return build_af3_transform_pipeline(
         is_inference=False,
         protein_msa_dirs=[],
         rna_msa_dirs=[],
@@ -121,27 +122,28 @@ def main(args: TrainingArgs) -> None:
         use_element_for_atom_names_of_atomized_tokens=True,
         fallback_conformer_to_input_coords=False,
     )
-    if args.preflight:
-        for case in cases:
-            data = training_input(case, args.manifest.parent, args.structures)
-            prepared = pipeline(data)
-            if not prepared["ground_truth"]["mask_atom_lvl"].any():
-                raise ValueError(f"{case['case_id']} has no resolved supervision atoms")
-            print(
-                json.dumps(
-                    {
-                        "preflight": case["case_id"],
-                        "atoms": len(data["atom_array"]),
-                        "chains": sorted(set(data["atom_array"].chain_id)),
-                    }
-                ),
-                flush=True,
-            )
-        return
 
-    engine = RF3InferenceEngine(ckpt_path=str(args.checkpoint.resolve()), seed=101)
-    engine.initialize()
-    trainer = engine.trainer
+
+def log_training_event(**fields: object) -> None:
+    print(json.dumps(fields), flush=True)
+
+
+def run_preflight(
+    args: TrainingArgs, cases: list[BenchmarkCase], pipeline: TrainingPipeline
+) -> None:
+    for case in cases:
+        data = training_input(case, args.manifest.parent, args.structures)
+        prepared = pipeline(data)
+        if not prepared["ground_truth"]["mask_atom_lvl"].any():
+            raise ValueError(f"{case['case_id']} has no resolved supervision atoms")
+        log_training_event(
+            preflight=case["case_id"],
+            atoms=len(data["atom_array"]),
+            chains=sorted(set(data["atom_array"].chain_id)),
+        )
+
+
+def build_structure_loss(engine: RF3InferenceEngine) -> Loss:
     resources = files("rf3").joinpath("configs/trainer/loss/losses")
     diffusion = cast(
         DictConfig,
@@ -149,29 +151,35 @@ def main(args: TrainingArgs) -> None:
     )
     diffusion.sigma_data = engine.cfg.model.net.diffusion_module.sigma_data
     distogram = OmegaConf.create(resources.joinpath("distogram_loss.yaml").read_text())
-    wrapped = trainer.state["model"].module
-    model: RF3WithConfidence = wrapped.shadow if hasattr(wrapped, "shadow") else wrapped
+    return Loss(diffusion_loss=diffusion, distogram_loss=distogram).to("cuda")
+
+
+def fine_tune(
+    args: TrainingArgs,
+    cases: list[BenchmarkCase],
+    protocol: TrainingProtocol,
+    pipeline: TrainingPipeline,
+) -> StructureUpdate:
+    engine = RF3InferenceEngine(ckpt_path=str(args.checkpoint.resolve()), seed=101)
+    engine.initialize()
+    trainer = engine.trainer
+    model = unwrap_model(engine)
     model.train()
     model.requires_grad_(True)
     model.confidence_head.requires_grad_(False)
-    loss = Loss(diffusion_loss=diffusion, distogram_loss=distogram).to("cuda")
+    loss = build_structure_loss(engine)
     trainable: dict[str, torch.nn.Parameter] = {
         name: p for name, p in model.named_parameters() if p.requires_grad
     }
-    protocol = manifest["training_protocol"]
     steps = args.steps if args.steps is not None else len(cases) * protocol["epochs"]
     optimizer = torch.optim.AdamW(
         trainable.values(), lr=protocol["learning_rate"], weight_decay=0
     )
-    print(
-        json.dumps(
-            {
-                "trainable_parameters": sum(p.numel() for p in trainable.values()),
-                "scope": "structure",
-                "training_cases": [case["case_id"] for case in cases],
-            }
-        ),
-        flush=True,
+    training_cases = [case["case_id"] for case in cases]
+    log_training_event(
+        trainable_parameters=sum(parameter.numel() for parameter in trainable.values()),
+        scope="structure",
+        training_cases=training_cases,
     )
     # Keep one value per tensor on the GPU for the update sanity check.
     initial_parameters = {
@@ -179,10 +187,9 @@ def main(args: TrainingArgs) -> None:
         for name, parameter in trainable.items()
     }
     torch.cuda.reset_peak_memory_stats()
-    for step in range(1, steps + 1):
+    for step, case in zip(range(1, steps + 1), cycle(cases), strict=False):
         started = time.monotonic()
         # Rebuild the noising and conformer features for this optimizer step.
-        case = cases[(step - 1) % len(cases)]
         data = training_input(case, args.manifest.parent, args.structures)
         example = move_data_to_device(pipeline(data), torch.device("cuda"))
         optimizer.zero_grad(set_to_none=True)
@@ -202,18 +209,13 @@ def main(args: TrainingArgs) -> None:
         )
         optimizer.step()
         torch.cuda.synchronize()
-        print(
-            json.dumps(
-                {
-                    "step": step,
-                    "case": case["case_id"],
-                    "loss": total.item(),
-                    "gradient_norm": gradient_norm.item(),
-                    "seconds": time.monotonic() - started,
-                    "peak_allocated_mib": torch.cuda.max_memory_allocated() / 1024**2,
-                }
-            ),
-            flush=True,
+        log_training_event(
+            step=step,
+            case=case["case_id"],
+            loss=total.item(),
+            gradient_norm=gradient_norm.item(),
+            seconds=time.monotonic() - started,
+            peak_allocated_mib=torch.cuda.max_memory_allocated() / 1024**2,
         )
     changed = [
         name
@@ -224,19 +226,40 @@ def main(args: TrainingArgs) -> None:
         raise RuntimeError("No monitored parameters updated")
     if not any(not name.startswith("diffusion_module.") for name in changed):
         raise RuntimeError("No monitored trunk parameters updated")
-    print(json.dumps({"updated_tensors": len(changed)}), flush=True)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = args.output.with_name(args.output.name + ".part")
-    checkpoint: StructureUpdate = {
+    log_training_event(updated_tensors=len(changed))
+    return {
         "base_checkpoint": args.checkpoint.name,
         "steps": steps,
-        "training_cases": [case["case_id"] for case in cases],
+        "training_cases": training_cases,
         "structure": {
             name: parameter.detach().cpu() for name, parameter in trainable.items()
         },
     }
-    torch.save(checkpoint, temporary)
-    temporary.replace(args.output)
+
+
+def main(args: TrainingArgs) -> None:
+    manifest = load_manifest(args.manifest)
+    cases = benchmark_cases(manifest, "train")
+    if not cases:
+        raise ValueError("No frozen training structures are available")
+    missing = [
+        case["pdb_id"]
+        for case in cases
+        if not reference_path(case, args.structures).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing frozen training structures: {', '.join(missing)}"
+        )
+    pipeline = build_training_pipeline()
+    if args.preflight:
+        run_preflight(args, cases, pipeline)
+        return
+
+    checkpoint = fine_tune(args, cases, manifest["training_protocol"], pipeline)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_output_path(args.output) as staging:
+        torch.save(checkpoint, staging)
 
 
 if __name__ == "__main__":

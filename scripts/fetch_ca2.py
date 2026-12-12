@@ -2,48 +2,38 @@
 """Download the frozen CA2 co-crystals and ligand dictionaries from RCSB PDB."""
 
 import argparse
-import hashlib
-import tempfile
 from pathlib import Path
 from urllib.request import urlopen
 
-from ca2_manifest import load_manifest
+from ca2_manifest import benchmark_cases, load_manifest, reference_path
+from script_io import atomic_output_path, verify_sha256
 
 
 def fetch(url: str, destination: Path, expected_sha256: str | None = None) -> None:
     if destination.exists():
         if expected_sha256 is not None:
-            actual = hashlib.sha256(destination.read_bytes()).hexdigest()
-            if actual != expected_sha256:
-                raise ValueError(f"{destination} differs from the frozen reference")
+            verify_sha256(destination, expected_sha256)
         return
 
-    with urlopen(url, timeout=60) as response:
-        payload = response.read()
-    if (
-        expected_sha256 is not None
-        and hashlib.sha256(payload).hexdigest() != expected_sha256
-    ):
-        raise ValueError(f"{url} differs from the frozen reference")
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
-        tmp.write(payload)
-        staging = Path(tmp.name)
-    staging.replace(destination)
+    with atomic_output_path(destination) as staging:
+        staging.touch(mode=0o600)
+        with urlopen(url, timeout=60) as response:
+            staging.write_bytes(response.read())
+        if expected_sha256 is not None:
+            verify_sha256(staging, expected_sha256, source=url)
 
 
 def main(manifest: Path, output: Path) -> None:
-    cases = load_manifest(manifest)["cases"]
+    cases = benchmark_cases(load_manifest(manifest))
     references = output / "references"
     dictionaries = output / "ccd"
     references.mkdir(parents=True, exist_ok=True)
     dictionaries.mkdir(parents=True, exist_ok=True)
     for case in cases:
-        if case["split"] == "validation_relative":
-            continue
-        filename = f"{case['pdb_id']}.cif.gz"
+        reference = reference_path(case, references)
         fetch(
-            f"https://files.rcsb.org/download/{filename}",
-            references / filename,
+            f"https://files.rcsb.org/download/{reference.name}",
+            reference,
             case["reference_sha256"],
         )
         if case["split"] in {"validation", "test"}:

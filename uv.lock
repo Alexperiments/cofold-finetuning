@@ -411,6 +411,9 @@ rf3 = [
     { name = "torch", marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
 
+[package.group-requires-python]
+rf3 = ">=3.12,<3.13"
+
 [package.metadata]
 
 [package.metadata.requires-dev]

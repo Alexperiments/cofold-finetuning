@@ -1,11 +1,16 @@
 """Load a training update into the standard RF3 inference engine."""
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import torch
 from omegaconf import DictConfig
 from rf3.inference_engines.rf3 import RF3InferenceEngine
+
+if TYPE_CHECKING:
+    from rf3.model.RF3 import RF3WithConfidence
 
 
 class StructureUpdate(TypedDict):
@@ -13,6 +18,11 @@ class StructureUpdate(TypedDict):
     steps: int
     training_cases: list[str]
     structure: dict[str, torch.Tensor]
+
+
+def unwrap_model(engine: RF3InferenceEngine) -> RF3WithConfidence:
+    wrapped = engine.trainer.state["model"].module
+    return getattr(wrapped, "shadow", wrapped)
 
 
 class StructureUpdateInferenceEngine(RF3InferenceEngine):
@@ -34,10 +44,7 @@ class StructureUpdateInferenceEngine(RF3InferenceEngine):
             raise ValueError(
                 "The structure update was trained from a different RF3 checkpoint"
             )
-        wrapped = self.trainer.state["model"].module
-        model: torch.nn.Module = (
-            wrapped.shadow if hasattr(wrapped, "shadow") else wrapped
-        )
+        model = unwrap_model(self)
         updates = checkpoint["structure"]
         expected = {
             name
