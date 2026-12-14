@@ -33,8 +33,6 @@ make predict
 
 `make train` writes `checkpoints/structure.pt`. `make predict` uses that update for the tuned arm and writes the frozen and tuned results for both splits under `runs/`.
 
-The original structure update is on the project RunPod network volume at `/workspace/cofold-finetuning/runs/ca2-rf3-finetune-v1/structure.pt`. If you have access to that volume, you can skip training and pass its path to `make predict UPDATE=/path/to/structure.pt`. Its SHA-256 is recorded alongside the base checkpoint hash. [Checkpoint checksums](benchmarks/ca2-rf3-finetune-v1/checkpoints.sha256)
-
 ## Score the predictions
 
 Scoring runs on CPU. If you’re scoring on another machine, copy the four prediction directories into `runs/` there.
